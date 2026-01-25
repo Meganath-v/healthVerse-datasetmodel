@@ -30,7 +30,9 @@ yarn-error.*
 # 🔐 Certificates / Keys
 *.pem
 
-# 🔧 Environment variables
+# 🔧# Environment variables
+.env
+
 .env*
 .env*.local
 

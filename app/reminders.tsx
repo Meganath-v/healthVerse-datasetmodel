@@ -1,29 +1,31 @@
 // screens/MedicineReminder.tsx - With List UI Like Emergency Conditions
 import { FontAwesome5 } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as Notifications from 'expo-notifications';
 import React, { useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  Modal,
-  Platform,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
+    ActivityIndicator,
+    Alert,
+    Modal,
+    Platform,
+    ScrollView,
+    StatusBar,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    View,
 } from 'react-native';
+import * as Animatable from 'react-native-animatable';
 
 import { getAuth } from 'firebase/auth';
 import {
-  arrayUnion,
-  doc,
-  getDoc,
-  getFirestore,
-  updateDoc
+    arrayUnion,
+    doc,
+    getDoc,
+    getFirestore,
+    updateDoc
 } from 'firebase/firestore';
 
 /* ───────────── Types ───────────── */
@@ -70,7 +72,7 @@ export default function MedicineReminder() {
       if (userDoc.exists()) {
         const userData = userDoc.data();
         const medicineReminders = userData.medicineReminders || [];
-        setReminders(medicineReminders.sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime()));
+        setReminders(medicineReminders.sort((a: MedicineReminder, b: MedicineReminder) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime()));
       }
     } catch (error) {
       console.error('Error loading reminders:', error);
@@ -83,7 +85,7 @@ export default function MedicineReminder() {
         shouldShowAlert: true,
         shouldPlaySound: true,
         shouldSetBadge: false,
-      }),
+      } as any),
     });
 
     const { status } = await Notifications.requestPermissionsAsync();
@@ -115,24 +117,15 @@ export default function MedicineReminder() {
           body: `Time to take ${reminder.medicineName}${reminder.dosage ? ` (${reminder.dosage})` : ''}`,
           sound: 'default',
           priority: Notifications.AndroidNotificationPriority.MAX,
-          android: {
-            channelId: 'medicine_reminders',
-            importance: Notifications.AndroidImportance.MAX,
-            sound: 'default',
-            vibrate: [0, 250, 250, 250],
-            priority: Notifications.AndroidNotificationPriority.MAX,
+          data: {
+             type: 'medicine',
           },
-          ios: {
-            sound: 'default',
-            critical: true,
-            interruptionLevel: 'critical',
-          },
-        },
+        } as any,
         trigger: {
+          type: 'daily',
           hour: triggerTime.getHours(),
           minute: triggerTime.getMinutes(),
-          repeats: true,
-        },
+        } as unknown as Notifications.DailyTriggerInput,
       });
 
       return notificationId;
@@ -331,88 +324,103 @@ export default function MedicineReminder() {
     return isActive ? '#10b981' : '#94a3b8';
   };
 
-  // ✅ MEDICINE REMINDER CARD - Similar to Emergency Condition Card
-  const MedicineReminderCard = ({ reminder }: { reminder: MedicineReminder }) => (
-    <TouchableOpacity
-      style={[styles.reminderCard, { 
-        borderLeftColor: getStatusColor(reminder.isActive),
-        opacity: reminder.isActive ? 1 : 0.7 
-      }]}
-      onPress={() => editReminder(reminder)}
-      disabled={loading}
+  // ✅ MEDICINE REMINDER CARD - Premium Glassmorphism Design
+  const MedicineReminderCard = ({ reminder, index }: { reminder: MedicineReminder, index: number }) => (
+    <Animatable.View 
+      animation="fadeInUp"
+      delay={index * 100}
+      style={{ marginBottom: 12 }}
     >
-      <View style={[styles.reminderIcon, { 
-        backgroundColor: getStatusColor(reminder.isActive) + '20' 
-      }]}>
-        <FontAwesome5 
-          name="pills" 
-          size={20} 
-          color={getStatusColor(reminder.isActive)} 
-        />
-      </View>
-      
-      <View style={styles.reminderInfo}>
-        <View style={styles.reminderHeader}>
-          <Text style={styles.reminderName} numberOfLines={1}>
-            {reminder.medicineName}
-          </Text>
-          <Text style={styles.reminderTime}>
-            {formatReminderTime(reminder.dateTime)}
-          </Text>
-        </View>
-        
-        <View style={styles.reminderMeta}>
-          {reminder.dosage && (
-            <Text style={styles.reminderDosage}>{reminder.dosage}</Text>
-          )}
-          <Text style={styles.reminderFrequency}>
-            {reminder.frequency || 'Daily'}
-          </Text>
-          <View style={[styles.statusBadge, { 
-            backgroundColor: reminder.isActive ? '#10b98120' : '#94a3b820' 
+      <TouchableOpacity
+        style={[styles.reminderCard, { 
+          borderLeftColor: getStatusColor(reminder.isActive),
+          opacity: reminder.isActive ? 1 : 0.8 
+        }]}
+        onPress={() => editReminder(reminder)}
+        disabled={loading}
+        activeOpacity={0.9}
+      >
+        <LinearGradient
+          colors={['rgba(255,255,255,0.9)', 'rgba(255,255,255,0.6)']}
+          style={styles.cardGradient}
+        >
+          <View style={[styles.reminderIcon, { 
+            backgroundColor: getStatusColor(reminder.isActive) + '15' 
           }]}>
-            <Text style={[styles.statusText, { 
-              color: getStatusColor(reminder.isActive) 
-            }]}>
-              {reminder.isActive ? 'Active' : 'Paused'}
-            </Text>
+            <FontAwesome5 
+              name="pills" 
+              size={20} 
+              color={getStatusColor(reminder.isActive)} 
+            />
           </View>
-        </View>
-      </View>
+          
+          <View style={styles.reminderInfo}>
+            <View style={styles.reminderHeader}>
+              <Text style={styles.reminderName} numberOfLines={1}>
+                {reminder.medicineName}
+              </Text>
+              <View style={styles.timeBadge}>
+                <FontAwesome5 name="clock" size={12} color="#2563EB" style={{marginRight:4}}/>
+                <Text style={styles.reminderTime}>
+                  {formatReminderTime(reminder.dateTime)}
+                </Text>
+              </View>
+            </View>
+            
+            <View style={styles.reminderMeta}>
+              {reminder.dosage && (
+                <Text style={styles.reminderDosage}>{reminder.dosage}</Text>
+              )}
+              <Text style={styles.reminderFrequency}>
+                {reminder.frequency || 'Daily'}
+              </Text>
+              <View style={[styles.statusBadge, { 
+                backgroundColor: reminder.isActive ? '#10b98115' : '#94a3b815' 
+              }]}>
+                <Text style={[styles.statusText, { 
+                  color: getStatusColor(reminder.isActive) 
+                }]}>
+                  {reminder.isActive ? 'Active' : 'Paused'}
+                </Text>
+              </View>
+            </View>
+          </View>
 
-      <View style={styles.reminderActions}>
-        <TouchableOpacity
-          style={[styles.actionButton, { 
-            backgroundColor: reminder.isActive ? '#fbbf2420' : '#10b98120' 
-          }]}
-          onPress={(e) => {
-            e.stopPropagation();
-            toggleReminder(reminder.id);
-          }}
-        >
-          <FontAwesome5 
-            name={reminder.isActive ? 'pause' : 'play'} 
-            size={14} 
-            color={reminder.isActive ? '#f59e0b' : '#10b981'} 
-          />
-        </TouchableOpacity>
-        
-        <TouchableOpacity
-          style={[styles.actionButton, { backgroundColor: '#ef444420' }]}
-          onPress={(e) => {
-            e.stopPropagation();
-            deleteReminder(reminder.id, reminder.notificationId);
-          }}
-        >
-          <FontAwesome5 name="trash" size={14} color="#ef4444" />
-        </TouchableOpacity>
-      </View>
-    </TouchableOpacity>
+          <View style={styles.reminderActions}>
+            <TouchableOpacity
+              style={[styles.actionButton, { 
+                backgroundColor: reminder.isActive ? '#fbbf2415' : '#10b98115' 
+              }]}
+              onPress={(e) => {
+                e.stopPropagation();
+                toggleReminder(reminder.id);
+              }}
+            >
+              <FontAwesome5 
+                name={reminder.isActive ? 'pause' : 'play'} 
+                size={14} 
+                color={reminder.isActive ? '#f59e0b' : '#10b981'} 
+              />
+            </TouchableOpacity>
+            
+            <TouchableOpacity
+              style={[styles.actionButton, { backgroundColor: '#ef444415' }]}
+              onPress={(e) => {
+                e.stopPropagation();
+                deleteReminder(reminder.id, reminder.notificationId);
+              }}
+            >
+              <FontAwesome5 name="trash" size={14} color="#ef4444" />
+            </TouchableOpacity>
+          </View>
+        </LinearGradient>
+      </TouchableOpacity>
+    </Animatable.View>
   );
 
   return (
-    <View style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor="#667eea" />
+    <LinearGradient colors={['#F0F6FF', '#BFDBFE']} style={styles.container}>
+      <StatusBar barStyle="light-content" backgroundColor="#2563EB" />
       
       {/* Header */}
       <View style={[styles.header, { paddingTop: Platform.OS === 'android' ? 50 : 60 }]}>
@@ -469,8 +477,8 @@ export default function MedicineReminder() {
           )}
 
           {reminders.length > 0 ? (
-            reminders.map((reminder) => (
-              <MedicineReminderCard key={reminder.id} reminder={reminder} />
+            reminders.map((reminder, index) => (
+              <MedicineReminderCard key={reminder.id} reminder={reminder} index={index} />
             ))
           ) : !loading && (
             <View style={styles.emptyState}>
@@ -585,7 +593,7 @@ export default function MedicineReminder() {
           }}
         />
       )}
-    </View>
+    </LinearGradient>
   );
 }
 
@@ -652,45 +660,62 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 20, fontWeight: '700', color: '#1E3A8A', marginBottom: 8 },
   sectionSubtitle: { fontSize: 14, color: '#6B7280', marginBottom: 16 },
   
-  // ✅ REMINDER CARD - Like Emergency Condition Card
+  // ✅ REMINDER CARD - Premium
   reminderCard: {
-    backgroundColor: 'rgba(255,255,255,0.9)',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
+    borderRadius: 16,
+    marginBottom: 0, 
     flexDirection: 'row',
     alignItems: 'center',
     borderLeftWidth: 4,
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
+    elevation: 4,
+    shadowColor: '#2563EB',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+    overflow: 'hidden',
+  },
+  cardGradient: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    width: '100%',
   },
   reminderIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.5)',
   },
   reminderInfo: { flex: 1 },
   reminderHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 4,
+    marginBottom: 6,
   },
   reminderName: { 
-    fontSize: 16, 
-    fontWeight: '600', 
-    color: '#1F2937', 
+    fontSize: 17, 
+    fontWeight: '700', 
+    color: '#1E3A8A', 
     flex: 1,
     marginRight: 8,
   },
+  timeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#DBEAFE',
+  },
   reminderTime: { 
-    fontSize: 14, 
+    fontSize: 13, 
     color: '#2563EB', 
     fontWeight: '700',
   },
@@ -701,12 +726,12 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   reminderDosage: { 
-    fontSize: 12, 
-    color: '#6B7280',
+    fontSize: 13, 
+    color: '#64748B',
     fontWeight: '500',
   },
   reminderFrequency: { 
-    fontSize: 12, 
+    fontSize: 13, 
     color: '#059669',
     fontWeight: '600',
   },
@@ -717,14 +742,15 @@ const styles = StyleSheet.create({
   },
   statusText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '700',
     textTransform: 'uppercase',
   },
 
   // Reminder Actions
   reminderActions: {
-    flexDirection: 'row',
-    gap: 8,
+    flexDirection: 'column', // Changed to column for better touch targets
+    gap: 12,
+    marginLeft: 12,
   },
   actionButton: {
     width: 32,
@@ -732,6 +758,8 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.5)',
   },
 
   // Loading
@@ -748,20 +776,22 @@ const styles = StyleSheet.create({
     width: 80,
     height: 80,
     borderRadius: 40,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: 'rgba(255,255,255,0.5)',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 20,
+    borderWidth: 2,
+    borderColor: '#fff',
   },
   emptyTitle: {
     fontSize: 20,
     fontWeight: '700',
-    color: '#374151',
+    color: '#1E3A8A',
     marginBottom: 8,
   },
   emptySubtitle: {
     fontSize: 14,
-    color: '#6B7280',
+    color: '#64748B',
     textAlign: 'center',
     lineHeight: 20,
     marginBottom: 24,
@@ -769,31 +799,35 @@ const styles = StyleSheet.create({
   emptyActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#E0E7FF',
+    backgroundColor: '#fff',
     paddingHorizontal: 20,
     paddingVertical: 12,
-    borderRadius: 8,
+    borderRadius: 12,
     gap: 8,
+    elevation: 2,
+    shadowColor: '#2563EB',
+    shadowOpacity: 0.1,
+    shadowOffset: { width: 0, height: 4 },
   },
   emptyActionText: {
     color: '#2563EB',
-    fontWeight: '600',
+    fontWeight: '700',
     fontSize: 14,
   },
 
   // Modal styles
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: 'rgba(30, 58, 138, 0.4)', // Classic blur overlay feel
     justifyContent: 'center',
     paddingHorizontal: 24,
   },
   modalContent: {
     backgroundColor: 'white',
-    borderRadius: 16,
+    borderRadius: 24,
     padding: 24,
-    elevation: 10,
-    shadowColor: '#000',
+    elevation: 20,
+    shadowColor: '#1E3A8A',
     shadowOpacity: 0.25,
     shadowOffset: { width: 0, height: 10 },
     shadowRadius: 20,

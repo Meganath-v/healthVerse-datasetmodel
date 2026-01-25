@@ -4,21 +4,22 @@ import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  FlatList,
-  Image,
-  Modal,
-  Platform,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View
+    ActivityIndicator,
+    Alert,
+    FlatList,
+    Image,
+    Modal,
+    Platform,
+    RefreshControl,
+    StatusBar,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    View
 } from 'react-native';
 import * as Animatable from 'react-native-animatable';
-import ImageViewing from 'react-native-image-viewing';
+// import ImageViewing from 'react-native-image-viewing'; // Removed for web compatibility
 
 // Firebase imports
 import { getAuth } from 'firebase/auth';
@@ -76,6 +77,7 @@ export default function PrescriptionArchive() {
   const [viewer, setViewer] = useState({ visible: false, index: 0 });
   const [loading, setLoading] = useState(false);
   const [tip, setTip] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
 
   /* ─────────────── Load user prescriptions ─────────────── */
   useEffect(() => {
@@ -106,6 +108,13 @@ export default function PrescriptionArchive() {
       console.error('Error loading prescriptions:', error);
     }
   };
+
+  const onRefresh = React.useCallback(async () => {
+    setRefreshing(true);
+    await loadUserPrescriptions();
+    setTip(PRESCRIPTION_TIPS[Math.floor(Math.random() * PRESCRIPTION_TIPS.length)]);
+    setRefreshing(false);
+  }, []);
 
   /* ─────────────── Image picker ─────────────── */
   const pickImage = async () => {
@@ -324,6 +333,14 @@ export default function PrescriptionArchive() {
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
         bounces={true}
+        refreshControl={
+            <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                colors={['#2563EB']} // Android
+                tintColor="#2563EB"  // iOS
+            />
+        }
         renderItem={({ item, index }) => (
           <Animatable.View 
             animation="fadeInUp" 
@@ -463,13 +480,32 @@ export default function PrescriptionArchive() {
       </Modal>
 
       {/* Full-screen Image Viewer */}
-      <ImageViewing
-        images={viewerImages}
-        imageIndex={viewer.index}
-        visible={viewer.visible}
+      {/* Full-screen Image Viewer (Custom Implementation for Web Compatibility) */}
+      <Modal 
+        visible={viewer.visible} 
+        transparent={true} 
         onRequestClose={() => setViewer(v => ({ ...v, visible: false }))}
-        backgroundColor="rgba(0,0,0,0.9)"
-      />
+        animationType="fade"
+      >
+        <View style={styles.viewerContainer}>
+          <TouchableOpacity 
+            style={styles.viewerCloseBtn} 
+            onPress={() => setViewer(v => ({ ...v, visible: false }))}
+          >
+            <FontAwesome5 name="times" size={24} color="#ffffff" />
+          </TouchableOpacity>
+          
+          <View style={styles.viewerImageWrapper}>
+            {viewerImages[viewer.index] && (
+              <Image
+                source={viewerImages[viewer.index]}
+                style={styles.viewerImage}
+                resizeMode="contain"
+              />
+            )}
+          </View>
+        </View>
+      </Modal>
     </LinearGradient>
   );
 }
@@ -800,6 +836,32 @@ const styles = StyleSheet.create({
     color: '#2563EB',
     marginBottom: 12,
   },
+  
+  /* Viewer Styles */
+  viewerContainer: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.9)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  viewerCloseBtn: {
+    position: 'absolute',
+    top: 40,
+    right: 20,
+    zIndex: 10,
+    padding: 10,
+  },
+  viewerImageWrapper: {
+    width: '100%',
+    height: '80%',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  viewerImage: {
+    width: '100%',
+    height: '100%',
+  },
+
   severityOptions: {
     flexDirection: 'row',
     gap: 8,

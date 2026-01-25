@@ -17,7 +17,14 @@ import {
 } from 'react-native';
 import * as Animatable from 'react-native-animatable';
 
-// Firebase imports (if needed for saving consultation history)
+// OpenRouter API Configuration
+const OPENROUTER_API_KEY = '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';
+const OPENROUTER_API_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const FREE_DEEPSEEK_MODEL = 'deepseek/deepseek-chat';
+
+import { router } from 'expo-router';
+import { getAuth } from 'firebase/auth';
+import { doc, getDoc, getFirestore } from 'firebase/firestore';
 
 /* ────────────────────────────────────────── */
 /*                 Types & data               */
@@ -32,8 +39,8 @@ interface Symptom {
 interface Disease {
   name: string;
   description: string;
-  severity: 'Mild' | 'Moderate' | 'Severe';
-  category: 'Infectious' | 'Chronic' | 'Acute' | 'Genetic';
+  severity: 'Mild' | 'Moderate' | 'Severe' | 'Chronic';
+  category: 'Infectious' | 'Chronic' | 'Acute' | 'Genetic' | 'Rubella' | 'Neurological' | 'Musculoskeletal' | 'Endocrine';
   commonSymptoms: string[];
   recommendations: string[];
   prevalentIn: string[];
@@ -138,6 +145,60 @@ const INDIAN_DISEASES: Disease[] = [
     commonSymptoms: ['runny_nose', 'sneezing', 'cough', 'sore_throat', 'mild_fever', 'body_ache'],
     recommendations: ['Rest and fluids', 'Steam inhalation', 'Warm saltwater gargling', 'Vitamin C'],
     prevalentIn: ['All states', 'More common during winter months']
+  },
+  {
+    name: 'COVID-19',
+    description: 'Viral respiratory illness caused by SARS-CoV-2',
+    severity: 'Severe',
+    category: 'Rubella',
+    commonSymptoms: ['fever', 'dry_cough', 'fatigue', 'loss_of_taste', 'loss_of_smell', 'shortness_of_breath'],
+    recommendations: ['Isolate immediately', 'Monitor oxygen levels', 'Consult doctor if breathing is difficult'],
+    prevalentIn: ['All states']
+  },
+  {
+    name: 'Migraine',
+    description: 'Severe recurring headache, often with nausea and light sensitivity',
+    severity: 'Moderate',
+    category: 'Neurological',
+    commonSymptoms: ['severe_headache', 'nausea', 'sensitivity_to_light', 'blurred_vision', 'dizziness'],
+    recommendations: ['Rest in a dark room', 'Pain relief medication', 'Stay hydrated', 'Avoid triggers'],
+    prevalentIn: ['Urban areas', 'High stress environments']
+  },
+  {
+    name: 'Anemia',
+    description: 'Details lack of healthy red blood cells to carry oxygen',
+    severity: 'Moderate',
+    category: 'Chronic',
+    commonSymptoms: ['fatigue', 'weakness', 'dizziness', 'pale_skin', 'cold_hands_feet', 'shortness_of_breath'],
+    recommendations: ['Iron-rich diet', 'Iron supplements', 'Vitamin C intake'],
+    prevalentIn: ['Across India', 'Common in women and children']
+  },
+  {
+    name: 'Arthritis',
+    description: 'Inflammation of one or more joints causing pain and stiffness',
+    severity: 'Chronic',
+    category: 'Musculoskeletal',
+    commonSymptoms: ['joint_pain', 'stiffness', 'swelling', 'reduced_range_of_motion'],
+    recommendations: ['Physical therapy', 'Pain management', 'Regular gentle exercise', 'Weight management'],
+    prevalentIn: ['Senior citizens', 'All states']
+  },
+  {
+    name: 'Hypothyroidism',
+    description: 'Thyroid gland does not produce enough thyroid hormone',
+    severity: 'Chronic',
+    category: 'Endocrine',
+    commonSymptoms: ['fatigue', 'weight_gain', 'cold_sensitivity', 'dry_skin', 'hair_loss'],
+    recommendations: ['Thyroid hormone replacement', 'Regular TSH testing', 'Balanced diet'],
+    prevalentIn: ['All states', 'Common in women']
+  },
+  {
+    name: 'Heat Stroke',
+    description: 'Condition caused by your body overheating, usually as a result of prolonged exposure to or physical exertion in high temperatures',
+    severity: 'Severe',
+    category: 'Acute',
+    commonSymptoms: ['high_fever', 'headache', 'dizziness', 'nausea', 'confusion', 'no_sweating'],
+    recommendations: ['Move to cool place', 'Cool water sponging', 'Rehydration', 'Medical emergency - call ambulance'],
+    prevalentIn: ['Summer months', 'North and Central India']
   }
 ];
 
@@ -150,10 +211,13 @@ const ALL_SYMPTOMS: Symptom[] = [
   { id: 'chills', name: 'Chills', category: 'General' },
   { id: 'headache', name: 'Headache', category: 'Neurological' },
   { id: 'severe_headache', name: 'Severe Headache', category: 'Neurological' },
+  { id: 'sensitivity_to_light', name: 'Sensitivity to Light', category: 'Neurological' },
   { id: 'body_ache', name: 'Body Ache', category: 'Musculoskeletal' },
   { id: 'muscle_pain', name: 'Muscle Pain', category: 'Musculoskeletal' },
   { id: 'joint_pain', name: 'Joint Pain', category: 'Musculoskeletal' },
   { id: 'severe_joint_pain', name: 'Severe Joint Pain', category: 'Musculoskeletal' },
+  { id: 'stiffness', name: 'Joint Stiffness', category: 'Musculoskeletal' },
+  { id: 'swelling', name: 'Joint Swelling', category: 'Musculoskeletal' },
   { id: 'fatigue', name: 'Fatigue/Weakness', category: 'General' },
   { id: 'weakness', name: 'General Weakness', category: 'General' },
   { id: 'nausea', name: 'Nausea', category: 'Gastrointestinal' },
@@ -162,22 +226,33 @@ const ALL_SYMPTOMS: Symptom[] = [
   { id: 'abdominal_pain', name: 'Abdominal Pain', category: 'Gastrointestinal' },
   { id: 'abdominal_cramps', name: 'Abdominal Cramps', category: 'Gastrointestinal' },
   { id: 'persistent_cough', name: 'Persistent Cough', category: 'Respiratory' },
+  { id: 'dry_cough', name: 'Dry Cough', category: 'Respiratory' },
   { id: 'cough', name: 'Cough', category: 'Respiratory' },
   { id: 'chest_pain', name: 'Chest Pain', category: 'Respiratory' },
   { id: 'shortness_of_breath', name: 'Shortness of Breath', category: 'Respiratory' },
   { id: 'sore_throat', name: 'Sore Throat', category: 'Respiratory' },
   { id: 'runny_nose', name: 'Runny Nose', category: 'Respiratory' },
   { id: 'sneezing', name: 'Sneezing', category: 'Respiratory' },
+  { id: 'loss_of_taste', name: 'Loss of Taste', category: 'Neurological' },
+  { id: 'loss_of_smell', name: 'Loss of Smell', category: 'Neurological' },
   { id: 'night_sweats', name: 'Night Sweats', category: 'General' },
   { id: 'weight_loss', name: 'Unexplained Weight Loss', category: 'General' },
+  { id: 'weight_gain', name: 'Unexplained Weight Gain', category: 'General' },
   { id: 'unexplained_weight_loss', name: 'Unexplained Weight Loss', category: 'General' },
   { id: 'frequent_urination', name: 'Frequent Urination', category: 'Urological' },
   { id: 'excessive_thirst', name: 'Excessive Thirst', category: 'General' },
   { id: 'blurred_vision', name: 'Blurred Vision', category: 'Neurological' },
   { id: 'dizziness', name: 'Dizziness', category: 'Neurological' },
+  { id: 'confusion', name: 'Confusion', category: 'Neurological' },
   { id: 'rash', name: 'Skin Rash', category: 'Dermatological' },
   { id: 'yellow_skin', name: 'Yellowing of Skin', category: 'Dermatological' },
   { id: 'yellow_eyes', name: 'Yellowing of Eyes', category: 'Dermatological' },
+  { id: 'pale_skin', name: 'Pale Skin', category: 'Dermatological' },
+  { id: 'dry_skin', name: 'Dry Skin', category: 'Dermatological' },
+  { id: 'hair_loss', name: 'Hair Loss', category: 'Dermatological' },
+  { id: 'cold_hands_feet', name: 'Cold Hands & Feet', category: 'Circulatory' },
+  { id: 'cold_sensitivity', name: 'Sensitivity to Cold', category: 'General' },
+  { id: 'no_sweating', name: 'Absence of Sweating', category: 'General' },
   { id: 'dark_urine', name: 'Dark Colored Urine', category: 'Urological' },
   { id: 'pale_stool', name: 'Pale Colored Stool', category: 'Gastrointestinal' },
   { id: 'rose_spots', name: 'Rose Colored Spots', category: 'Dermatological' },
@@ -212,9 +287,35 @@ export default function SymptomChecker() {
   const [showDetailsModal, setShowDetailsModal] = useState(false);
   const [selectedDisease, setSelectedDisease] = useState<Disease | null>(null);
 
+  // New State for AI Analysis
+  const [aiAnalysis, setAiAnalysis] = useState<{
+    specialist: string;
+    reasoning: string;
+    urgency: string;
+  } | null>(null);
+  
+  const [userProfile, setUserProfile] = useState<any>(null);
+
   useEffect(() => {
     setTip(HEALTH_TIPS[Math.floor(Math.random() * HEALTH_TIPS.length)]);
+    fetchUserProfile();
   }, []);
+
+  const fetchUserProfile = async () => {
+    try {
+      const auth = getAuth();
+      const user = auth.currentUser;
+      if (user) {
+        const db = getFirestore();
+        const docRef = await getDoc(doc(db, 'users', user.uid));
+        if (docRef.exists()) {
+          setUserProfile(docRef.data());
+        }
+      }
+    } catch (error) {
+      console.error('Error fetching profile:', error);
+    }
+  };
 
   const categories = ['All', ...Array.from(new Set(ALL_SYMPTOMS.map(s => s.category)))];
 
@@ -232,7 +333,7 @@ export default function SymptomChecker() {
     );
   };
 
-  const predictDiseases = () => {
+  const predictDiseases = async () => {
     if (selectedSymptoms.length === 0) {
       Alert.alert('Select Symptoms', 'Please select at least one symptom to get predictions.');
       return;
@@ -240,33 +341,79 @@ export default function SymptomChecker() {
 
     setLoading(true);
 
-    // Simulate API call delay
-    setTimeout(() => {
-      const predictions = INDIAN_DISEASES
-        .map(disease => {
-          const matchingSymptoms = disease.commonSymptoms.filter(symptom => 
-            selectedSymptoms.includes(symptom)
-          );
-          const matchPercentage = (matchingSymptoms.length / selectedSymptoms.length) * 100;
-          
-          return {
-            ...disease,
-            matchPercentage,
-            matchingSymptoms
-          };
-        })
-        .filter(disease => disease.matchPercentage > 30) // Show diseases with >30% match
-        .sort((a, b) => b.matchPercentage - a.matchPercentage)
-        .slice(0, 5); // Top 5 predictions
+    try {
+      const symptomNames = selectedSymptoms.map(id => ALL_SYMPTOMS.find(s => s.id === id)?.name).join(', ');
+      
+      const profileContext = userProfile ? `
+        Patient Profile:
+        - Age: ${userProfile.age || 'Unknown'}
+        - Gender: ${userProfile.gender || 'Unknown'}
+        - Medical History: ${userProfile.medicalHistory || 'None'}
+        - Allergies: ${userProfile.allergies || 'None'}
+      ` : 'Patient Profile: Unknown';
 
-      setPredictedDiseases(predictions as Disease[]);
+      const prompt = `
+        ${profileContext}
+        Symptoms Reported: ${symptomNames}
+
+        Task: Analyze these symptoms for this patient. 
+        1. Recommend the SINGLE best medical specialist type they should see (e.g., Cardiologist, Orthopedist, General Physician).
+        2. Provide a brief 1-sentence reasoning.
+        3. Assess urgency (Low, Moderate, High).
+
+        Format response EXACTLY as JSON:
+        {
+          "specialist": "Specialist Name",
+          "reasoning": "Brief explanation",
+          "urgency": "High/Moderate/Low"
+        }
+      `;
+
+      const response = await fetch(OPENROUTER_API_URL, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': 'https://healthverse.app',
+          'X-Title': 'HealthVerse Symptom Checker',
+        },
+        body: JSON.stringify({
+          model: FREE_DEEPSEEK_MODEL,
+          messages: [
+            { role: 'system', content: 'You are an AI medical triage assistant. Output JSON only.' },
+            { role: 'user', content: prompt }
+          ],
+          temperature: 0.3, 
+          max_tokens: 200,
+        }),
+      });
+
+      const data = await response.json();
+      const content = data.choices[0].message.content;
+      
+      // Basic clean up if markdown is present
+      const jsonStr = content.replace(/```json/g, '').replace(/```/g, '').trim();
+      const result = JSON.parse(jsonStr);
+
+      setAiAnalysis({
+        specialist: result.specialist,
+        reasoning: result.reasoning,
+        urgency: result.urgency
+      });
+      
       setShowResults(true);
+
+    } catch (error) {
+      console.error('AI Analysis Error:', error);
+      Alert.alert("Analysis Error", "Could not complete AI analysis. Please try again.");
+    } finally {
       setLoading(false);
-    }, 1500);
+    }
   };
 
   const clearSelection = () => {
     setSelectedSymptoms([]);
+    setAiAnalysis(null);
     setPredictedDiseases([]);
     setShowResults(false);
   };
@@ -274,6 +421,14 @@ export default function SymptomChecker() {
   const showDiseaseDetails = (disease: Disease) => {
     setSelectedDisease(disease);
     setShowDetailsModal(true);
+  };
+
+  const showDisclaimer = () => {
+    Alert.alert(
+      '⚠️ Medical Disclaimer',
+      'The results provided by this app are for informational purposes only and do not constitute medical advice.\n\nPlease ALWAYS consult a qualified healthcare professional for proper diagnosis and treatment. Do not take medical actions based solely on this app.',
+      [{ text: 'I Understand', style: 'default' }]
+    );
   };
 
   return (
@@ -293,13 +448,15 @@ export default function SymptomChecker() {
             <Text style={styles.userName}>Symptom Checker</Text>
           </View>
 
-          <TouchableOpacity 
-            style={styles.headerActionBtn} 
-            onPress={clearSelection}
-            activeOpacity={0.8}
-          >
-            <FontAwesome5 name="refresh" size={20} color="#ffffff" />
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 12 }}>
+            <TouchableOpacity 
+              style={styles.headerActionBtn} 
+              onPress={showDisclaimer}
+              activeOpacity={0.8}
+            >
+              <FontAwesome5 name="question" size={20} color="#ffffff" />
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
 
@@ -410,68 +567,104 @@ export default function SymptomChecker() {
             <ActivityIndicator color="#fff" size="small" />
           ) : (
             <>
-              <FontAwesome5 name="stethoscope" size={18} color="#fff" />
-              <Text style={styles.checkButtonText}>Check Symptoms</Text>
+              <FontAwesome5 name="brain" size={18} color="#fff" />
+              <Text style={styles.checkButtonText}>AI Analyze Symptoms</Text>
             </>
           )}
         </TouchableOpacity>
-
-        {/* Results Section */}
-        {showResults && predictedDiseases.length > 0 && (
-          <Animatable.View animation="slideInUp" style={styles.resultsSection}>
-            <Text style={styles.resultsTitle}>Possible Conditions</Text>
-            <Text style={styles.resultsSubtitle}>
-              Based on selected symptoms. Please consult a doctor for proper diagnosis.
-            </Text>
-
-            {predictedDiseases.map((disease, index) => (
-              <Animatable.View
-                key={disease.name}
-                animation="fadeInUp"
-                delay={index * 100}
-                style={styles.diseaseCard}
-              >
-                <TouchableOpacity
-                  onPress={() => showDiseaseDetails(disease)}
-                  activeOpacity={0.8}
-                >
-                  <View style={styles.diseaseHeader}>
-                    <View style={styles.diseaseInfo}>
-                      <Text style={styles.diseaseName}>{disease.name}</Text>
-                      <View style={[
-                        styles.severityBadge,
-                        { backgroundColor: severityColors[disease.severity] }
-                      ]}>
-                        <Text style={styles.severityText}>{disease.severity}</Text>
-                      </View>
-                    </View>
-                    <View style={styles.matchContainer}>
-                      <Text style={styles.matchPercentage}>
-                        {Math.round((disease as any).matchPercentage)}% match
-                      </Text>
-                      <FontAwesome5 name="chevron-right" size={12} color="#9CA3AF" />
-                    </View>
-                  </View>
-                  
-                  <Text style={styles.diseaseDescription} numberOfLines={2}>
-                    {disease.description}
-                  </Text>
-                  
-                  <Text style={styles.categoryLabel}>{disease.category} Disease</Text>
-                </TouchableOpacity>
-              </Animatable.View>
-            ))}
-
-            {/* Disclaimer */}
-            <View style={styles.disclaimer}>
-              <FontAwesome5 name="exclamation-triangle" size={16} color="#f59e0b" />
-              <Text style={styles.disclaimerText}>
-                This is for informational purposes only. Always consult qualified healthcare professionals for proper medical diagnosis and treatment.
-              </Text>
-            </View>
-          </Animatable.View>
-        )}
       </ScrollView>
+
+      {/* ✅ RESULTS MODAL (Replaces inline results) */}
+      <Modal visible={showResults} transparent animationType="slide" onRequestClose={() => setShowResults(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>AI Analysis Results</Text>
+              <TouchableOpacity 
+                onPress={() => setShowResults(false)}
+                style={styles.closeButton}
+                activeOpacity={0.8}
+              >
+                <FontAwesome5 name="times" size={20} color="#64748B" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {aiAnalysis ? (
+                <View style={{ paddingVertical: 10 }}>
+                    <View style={{ 
+                        backgroundColor: aiAnalysis.urgency === 'High' ? '#FEE2E2' : '#EFF6FF', 
+                        padding: 16, 
+                        borderRadius: 12, 
+                        borderLeftWidth: 4, 
+                        borderLeftColor: aiAnalysis.urgency === 'High' ? '#EF4444' : '#2563EB',
+                        marginBottom: 20
+                    }}>
+                        <Text style={{ fontSize: 14, color: '#6B7280', marginBottom: 4 }}>Recommended Specialist:</Text>
+                        <Text style={{ fontSize: 24, fontWeight: 'bold', color: '#1F2937', marginBottom: 10 }}>
+                            {aiAnalysis.specialist}
+                        </Text>
+                        <Text style={{ fontSize: 16, color: '#374151', lineHeight: 24 }}>
+                            {aiAnalysis.reasoning}
+                        </Text>
+                    </View>
+
+                    <Text style={{ fontSize: 16, fontWeight: '600', marginBottom: 12, color: '#374151' }}>Next Steps:</Text>
+                    
+                    <TouchableOpacity
+                        style={{
+                            backgroundColor: '#2563EB',
+                            paddingVertical: 16,
+                            borderRadius: 12,
+                            alignItems: 'center',
+                            flexDirection: 'row',
+                            justifyContent: 'center',
+                            marginBottom: 12,
+                            shadowColor: '#2563EB',
+                            shadowOpacity: 0.3,
+                            shadowOffset: { width: 0, height: 4 },
+                            elevation: 4
+                        }}
+                        onPress={() => {
+                            setShowResults(false);
+                            // Pass the specialist as a search parameter to the locator
+                            router.push({
+                                pathname: '/emergency-locator', 
+                                params: { search: aiAnalysis?.specialist }
+                            });
+                        }}
+                    >
+                        <FontAwesome5 name="hospital-alt" size={18} color="#fff" style={{ marginRight: 8 }} />
+                        <Text style={{ color: '#fff', fontSize: 16, fontWeight: 'bold' }}>
+                            Find {aiAnalysis.specialist} Hospitals
+                        </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        style={{
+                            backgroundColor: '#fff',
+                            borderWidth: 1,
+                            borderColor: '#E5E7EB',
+                            paddingVertical: 14,
+                            borderRadius: 12,
+                            alignItems: 'center',
+                        }}
+                        onPress={() => setShowResults(false)}
+                    >
+                        <Text style={{ color: '#6B7280', fontSize: 16, fontWeight: '600' }}>Close</Text>
+                    </TouchableOpacity>
+
+                </View>
+              ) : (
+                <View style={styles.noResultsContainer}>
+                  <ActivityIndicator size="large" color="#2563EB" />
+                  <Text style={{ marginTop: 10, color: '#6B7280' }}>Analyzing...</Text>
+                </View>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
 
       {/* Disease Details Modal */}
       <Modal visible={showDetailsModal} transparent animationType="slide">
@@ -797,6 +990,33 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 8,
+  },
+  noResultsContainer: {
+    alignItems: 'center',
+    padding: 30,
+    marginTop: 20,
+  },
+  noResultsText: {
+    marginTop: 12,
+    fontSize: 16,
+    color: '#6B7280',
+    textAlign: 'center',
+    lineHeight: 22,
+  },
+  closeResultsBtn: {
+    backgroundColor: '#F3F4F6',
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginTop: 24,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  closeResultsBtnText: {
+    color: '#4B5563',
+    fontWeight: '600',
+    fontSize: 16,
   },
   severityText: {
     color: '#fff',

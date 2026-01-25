@@ -1,33 +1,35 @@
 // screens/FitnessTracker.tsx - CRASH-FREE PRODUCTION VERSION
 import { FontAwesome5 } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import { Pedometer } from 'expo-sensors';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  BackHandler,
-  Dimensions,
-  Modal,
-  Platform,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View
+    ActivityIndicator,
+    Alert,
+    BackHandler,
+    Dimensions,
+    Linking,
+    Modal,
+    Platform,
+    ScrollView,
+    StatusBar,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    View
 } from 'react-native';
 import * as Animatable from 'react-native-animatable';
 
 // ✅ SAFE IMPORTS - Only core RN components initially
 // Remove complex dependencies that cause crashes
 // import { LineChart, ProgressChart } from 'react-native-chart-kit'; // Comment out initially
-// import * as Location from 'expo-location'; // Comment out initially  
+import * as Location from 'expo-location';
 // import haversine from 'haversine'; // Comment out initially
 
 // Firebase imports (keep these - they're safe)
 import { getAuth } from 'firebase/auth';
-import { arrayUnion, doc, getDoc, getFirestore, updateDoc } from 'firebase/firestore';
+import { arrayUnion, doc, getDoc, getFirestore, setDoc, updateDoc } from 'firebase/firestore';
 
 /* ────────────────────────────────────────── */
 /*                 SAFE TYPES                 */
@@ -93,6 +95,7 @@ const FITNESS_TIPS = [
 
 const { width } = Dimensions.get('window');
 
+
 export default function FitnessTracker() {
   // ✅ SAFE STATE - Simple state management
   const [activeTab, setActiveTab] = useState<'dashboard' | 'workouts' | 'exercises' | 'progress'>('dashboard');
@@ -118,7 +121,7 @@ export default function FitnessTracker() {
     totalDuration: 0,
     totalDistance: 0,
     caloriesBurned: 0,
-    steps: 8452,
+    steps: 0,
   });
 
   const [loading, setLoading] = useState(false);
@@ -126,12 +129,167 @@ export default function FitnessTracker() {
   
   // ✅ SAFE REFS - Simple number refs only
   const mountedRef = useRef(true);
+  const previousStepCount = useRef(0);
+  const resetTimerRef = useRef<any>(null);
 
   // ✅ SAFE EFFECTS - Wrap in try-catch
   useEffect(() => {
+    let subscription: Pedometer.Subscription | null = null;
+    let locationSubscription: Location.LocationSubscription | null = null;
+
+    const setupTracking = async () => {
+      try {
+        // 1. Pedometer Setup - ASK FOR PERMISSIONS FIRST
+        const { status: pedometerStatus } = await Pedometer.requestPermissionsAsync();
+        const isPedometerAvailable = await Pedometer.isAvailableAsync();
+        
+        if (pedometerStatus !== 'granted') {
+             Alert.alert(
+                 "Permission Required", 
+                 "Step tracking requires motion permission to function. Please enable it in settings.",
+                 [
+                     { text: "Cancel", style: "cancel" },
+                     { text: "Open Settings", onPress: () => Linking.openSettings() }
+                 ]
+             );
+             return;
+        }
+
+        if (!isPedometerAvailable) {
+             Alert.alert("Not Supported", "Step tracking is not available on this device. Note: Simulators/Emulators do not support Pedometer.");
+             return;
+        }
+
+        // Proceed if granted and available
+        const end = new Date();
+        const start = new Date();
+        start.setHours(0, 0, 0, 0);
+
+          try {
+              const pastStepCountResult = await Pedometer.getStepCountAsync(start, end);
+              if (pastStepCountResult) {
+                previousStepCount.current = pastStepCountResult.steps;
+                if (mountedRef.current) {
+                    setDailyStats(prev => ({
+                      ...prev,
+                      steps: pastStepCountResult.steps,
+                      caloriesBurned: Math.round(pastStepCountResult.steps * 0.04),
+                      totalDistance: parseFloat((pastStepCountResult.steps * 0.000762).toFixed(2))
+                    }));
+                }
+              }
+          } catch (err) {
+              console.log("Error fetching past steps:", err);
+          }
+
+          subscription = Pedometer.watchStepCount(result => {
+             if (!mountedRef.current) return;
+             
+             // LOGIC FIX: result.steps is "steps taken since the pedometer was started".
+             // We add this to the "past steps" (steps before this session).
+             // To ensure we don't double count if the subscription restarts or behaves oddly, 
+             // we trust `previousStepCount.current` (steps at midnight -> boot) + `result.steps` (boot -> now).
+             
+             const totalSteps = previousStepCount.current + result.steps;
+             
+             setDailyStats(prev => {
+                // Determine distance source
+                let newDistance = prev.totalDistance;
+                // If we don't have GPS distance (it's 0), we approximate from steps
+                if (prev.totalDistance === 0 || prev.totalDistance === undefined) {
+                     newDistance = parseFloat((totalSteps * 0.000762).toFixed(2));
+                }
+                
+                return {
+                    ...prev,
+                    steps: totalSteps,
+                    caloriesBurned: Math.round(totalSteps * 0.04),
+                    totalDistance: newDistance
+                };
+             });
+          });
+
+        // 2. GPS / Location Setup (For Distance)
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status === 'granted') {
+             let lastLocation: Location.LocationObject | null = null;
+             
+             // Watch position for accurate distance tracking
+             locationSubscription = await Location.watchPositionAsync(
+                 {
+                     accuracy: Location.Accuracy.Balanced,
+                     timeInterval: 5000, // Update every 5s
+                     distanceInterval: 5 // Update every 5m
+                 },
+                 (location) => {
+                     if (!mountedRef.current) return;
+                     
+                     if (lastLocation) {
+                         // Calculate distance between lastLocation and new location
+                         // Simple Haversine approximation
+                         const R = 6371e3; // metres
+                         const φ1 = lastLocation.coords.latitude * Math.PI/180;
+                         const φ2 = location.coords.latitude * Math.PI/180;
+                         const Δφ = (location.coords.latitude - lastLocation.coords.latitude) * Math.PI/180;
+                         const Δλ = (location.coords.longitude - lastLocation.coords.longitude) * Math.PI/180;
+
+                         const a = Math.sin(Δφ/2) * Math.sin(Δφ/2) +
+                                   Math.cos(φ1) * Math.cos(φ2) *
+                                   Math.sin(Δλ/2) * Math.sin(Δλ/2);
+                         const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+                         const d = R * c; // in meters
+                         
+                         const distKm = parseFloat((d / 1000).toFixed(3)); // Convert to km
+
+                         if (d > 0) {
+                             setDailyStats(prev => ({
+                                 ...prev,
+                                 totalDistance: parseFloat((prev.totalDistance + distKm).toFixed(2))
+                             }));
+                         }
+                     }
+                     lastLocation = location;
+                 }
+             );
+        }
+
+      } catch (e) {
+        console.log('Tracking setup error:', e);
+      }
+    };
+    
+    // 3. Midnight Reset Logic
+    const checkForMidnightReset = () => {
+        const now = new Date();
+        const storedDateStr = dailyStats.date;
+        const nowDateStr = now.toDateString();
+        
+        if (storedDateStr !== nowDateStr) {
+            // It's a new day!
+            previousStepCount.current = 0;
+             setDailyStats({
+                date: nowDateStr,
+                totalWorkouts: 0,
+                totalDuration: 0,
+                totalDistance: 0,
+                caloriesBurned: 0,
+                steps: 0,
+            });
+            // Re-initialize pedometer base
+            if (subscription) {
+                subscription.remove();
+                setupTracking(); // Restart tracking for new day
+            }
+        }
+    };
+    
+    // Check every minute if the day has changed
+    resetTimerRef.current = setInterval(checkForMidnightReset, 60000);
+
     try {
       loadUserData();
       setTip(FITNESS_TIPS[Math.floor(Math.random() * FITNESS_TIPS.length)]);
+      setupTracking();
       
       // ✅ Android back handler
       const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -141,11 +299,59 @@ export default function FitnessTracker() {
       return () => {
         mountedRef.current = false;
         backHandler.remove();
+        if (subscription) subscription.remove();
+        if (locationSubscription) locationSubscription.remove();
+        if (resetTimerRef.current) clearInterval(resetTimerRef.current);
       };
     } catch (error) {
       console.error('Error in useEffect:', error);
     }
   }, []);
+
+
+
+  // ✅ New: Save steps to Firestore (Throttle/Debounce)
+  useEffect(() => {
+     if (!mountedRef.current || dailyStats.steps === 0) return;
+
+     const saveTimeout = setTimeout(async () => {
+       try {
+         const auth = getAuth();
+         const currentUser = auth.currentUser;
+         
+         if (currentUser) {
+           const firestore = getFirestore();
+           const today = new Date().toDateString();
+           const userDocRef = doc(firestore, 'users', currentUser.uid);
+           
+           // Update daily log
+           const activityRef = doc(firestore, 'users', currentUser.uid, 'activity_log', today);
+             
+           await setDoc(activityRef, {
+             date: today,
+             steps: dailyStats.steps,
+             calories: dailyStats.caloriesBurned,
+             distance: dailyStats.totalDistance,
+             lastUpdated: new Date().toISOString()
+           }, { merge: true });
+
+           // Update main user doc
+           await setDoc(userDocRef, {
+             currentDailyStats: {
+               date: today,
+               steps: dailyStats.steps,
+               calories: dailyStats.caloriesBurned,
+               distance: dailyStats.totalDistance
+             }
+           }, { merge: true });
+         }
+       } catch (error) {
+         console.error('Error saving steps:', error);
+       }
+     }, 10000); // 10s debounce to save writes
+
+     return () => clearTimeout(saveTimeout);
+  }, [dailyStats.steps]);
 
   // ✅ SAFE ASYNC FUNCTIONS
   const loadUserData = useCallback(async () => {
@@ -162,14 +368,43 @@ export default function FitnessTracker() {
       }
 
       const firestore = getFirestore();
+      
+      // Load today's activity specifically
+      const today = new Date().toDateString();
+      const activityRef = doc(firestore, 'users', currentUser.uid, 'activity_log', today);
+      const activityDoc = await getDoc(activityRef);
+
       const userDocRef = doc(firestore, 'users', currentUser.uid);
       const userDoc = await getDoc(userDocRef);
       
-      if (userDoc.exists() && mountedRef.current) {
-        const userData = userDoc.data();
-        setWorkouts(userData.workouts || []);
-        setExercises([...EXERCISE_LIBRARY, ...(userData.customExercises || [])]);
-        updateDailyStats(userData.workouts || []);
+      if (mountedRef.current) {
+         let loadedSteps = 0;
+         let loadedCalories = 0;
+         let loadedDistance = 0;
+
+         if (activityDoc.exists()) {
+             const data = activityDoc.data();
+             loadedSteps = data.steps || 0;
+             loadedCalories = data.calories || 0;
+             loadedDistance = data.distance || 0;
+             // If we loaded steps from DB, update our "previous" baseline so we don't start from 0 if sensor is reset
+             // Logic: If sensor says 100 today, but DB says 500 (from earlier session), we need to handle that sync.
+             // Simplified: We'll trust the local sensor "Total Today" if available, else DB.
+         }
+
+        if (userDoc.exists()) {
+            const userData = userDoc.data();
+            setWorkouts(userData.workouts || []);
+            setExercises([...EXERCISE_LIBRARY, ...(userData.customExercises || [])]);
+            
+            // Only update stats if we didn't get better real-time info yet
+            setDailyStats(prev => ({
+                ...prev,
+                steps: Math.max(prev.steps, loadedSteps),
+                caloriesBurned: Math.max(prev.caloriesBurned, loadedCalories),
+                totalDistance: Math.max(prev.totalDistance, loadedDistance)
+            }));
+        }
       }
     } catch (error) {
       console.error('Error loading user data:', error);
@@ -181,6 +416,11 @@ export default function FitnessTracker() {
   }, []);
 
   const updateDailyStats = useCallback((workoutData: Workout[]) => {
+    // We don't want to overwrite steps with workout data logic solely
+    // So we just calculate workout-specific additions if needed, or leave steps alone
+    // This function originally calculated everything from workouts. 
+    // Now steps are independent.
+    
     try {
       const today = new Date().toDateString();
       const todayWorkouts = workoutData.filter(w => {
@@ -192,25 +432,22 @@ export default function FitnessTracker() {
       });
       
       const totalDuration = todayWorkouts.reduce((sum, w) => sum + (w.totalDuration || 0), 0);
-      const totalDistance = todayWorkouts.reduce((sum, w) => sum + (w.totalDistance || 0), 0);
-      const totalCalories = todayWorkouts.reduce((sum, w) => sum + (w.caloriesBurned || 0), 0);
+      // We keep the sensor-based distance or sum? 
+      // Let's assume Daily Distance = Pedometer Distance (walking) + Workout Distance (cycling/running logged manually)
+      // but simpler to just let Pedometer be the "Daily Activity" source for distance/steps
+      // and Workouts be the "Logged Sessions".
       
-      const stats: DailyStats = {
-        date: today,
+      setDailyStats(prev => ({
+        ...prev,
         totalWorkouts: todayWorkouts.length,
         totalDuration: totalDuration,
-        totalDistance: totalDistance,
-        caloriesBurned: totalCalories,
-        steps: dailyStats.steps || 8452,
-      };
+        // Only update these if they come from workouts, else keep sensor data
+      }));
       
-      if (mountedRef.current) {
-        setDailyStats(stats);
-      }
     } catch (error) {
       console.error('Error updating daily stats:', error);
     }
-  }, [dailyStats.steps]);
+  }, []);
 
   // ✅ SAFE WORKOUT FUNCTIONS
   const startRegularWorkout = useCallback((exercise: Exercise) => {
@@ -292,7 +529,7 @@ export default function FitnessTracker() {
       if (mountedRef.current) {
         const updatedWorkouts = [...workouts, currentWorkout];
         setWorkouts(updatedWorkouts);
-        updateDailyStats(updatedWorkouts);
+        updateDailyStats(updatedWorkouts); // Ensure this doesn't reset steps
         
         setCurrentWorkout(null);
         setSelectedExercise(null);
@@ -639,14 +876,6 @@ export default function FitnessTracker() {
             <Text style={styles.greetingLine}>Fitness Tracker</Text>
             <Text style={styles.userName}>Stay Strong</Text>
           </View>
-
-          <TouchableOpacity 
-            style={styles.headerActionBtn} 
-            onPress={() => setTip(FITNESS_TIPS[Math.floor(Math.random() * FITNESS_TIPS.length)])}
-            activeOpacity={0.8}
-          >
-            <FontAwesome5 name="refresh" size={20} color="#ffffff" />
-          </TouchableOpacity>
         </View>
       </View>
 

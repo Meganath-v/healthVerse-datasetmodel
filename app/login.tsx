@@ -5,22 +5,23 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
+    ActivityIndicator,
+    Alert,
+    StatusBar,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    View,
 } from 'react-native';
 
 import {
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  User,
+    onAuthStateChanged,
+    signInWithEmailAndPassword,
+    User,
 } from 'firebase/auth';
-import { auth } from '../firebaseConfig';
+import { doc, getDoc } from 'firebase/firestore';
+import { auth, firestore } from '../firebaseConfig'; // Ensuring firestore is imported
 
 export default function LoginScreen() {
   const [email, setEmail]       = useState('');
@@ -30,15 +31,40 @@ export default function LoginScreen() {
 
   /* ───────────── Check for persisted Firebase session ───────────── */
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (user: User | null) => {
+    const unsub = onAuthStateChanged(auth, async (user: User | null) => {
       if (user) {
-        router.replace('./dashboard');               // user already signed in
+        await checkProfileAndRedirect(user.uid);
       } else {
         setChecking(false);                          // show login form
       }
     });
     return unsub;
   }, []);
+
+  /* ───────────── Helper to check profile completion ───────────── */
+  const checkProfileAndRedirect = async (uid: string) => {
+    try {
+      const userDoc = await getDoc(doc(firestore, 'users', uid));
+      if (userDoc.exists()) {
+        const data = userDoc.data();
+        if (data.isProfileComplete) {
+          router.replace('./dashboard');
+        } else {
+          router.replace('./onboarding');
+        }
+      } else {
+        // Fallback if doc doesn't exist (shouldn't happen for valid users, but safety first)
+        router.replace('./onboarding');
+      }
+    } catch (error) {
+      console.error("Error checking profile:", error);
+      // In case of error, maybe default to dashboard or stay on login with error?
+      // For now, let's allow access to dashboard to avoid lockout, or retry.
+      router.replace('./dashboard');
+    } finally {
+        setChecking(false);
+    }
+  };
 
   /* ───────────── Handle manual login ───────────── */
   const handleLogin = async () => {
@@ -51,10 +77,9 @@ export default function LoginScreen() {
     try {
       const cred = await signInWithEmailAndPassword(auth, email, password);
       await AsyncStorage.setItem('userUID', cred.user.uid); // optional
-      router.replace('./dashboard');
+      await checkProfileAndRedirect(cred.user.uid);
     } catch (err: any) {
       Alert.alert('Login Failed', err.message);
-    } finally {
       setLoading(false);
     }
   };

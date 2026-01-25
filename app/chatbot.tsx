@@ -84,32 +84,22 @@ const HEALTH_TOPICS: HealthTopic[] = [
 ];
 
 // OpenRouter API Configuration - Free DeepSeek Access
-const OPENROUTER_API_KEY = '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'; // Your OpenRouter API Key
+// OpenRouter API Configuration
+// OpenRouter API Configuration
+const OPENROUTER_API_KEY = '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';
 const OPENROUTER_API_URL = 'https://openrouter.ai/api/v1/chat/completions';
-const FREE_DEEPSEEK_MODEL = 'deepseek/deepseek-r1:free';
+// Switch to V3 for faster response times
+const FREE_DEEPSEEK_MODEL = 'deepseek/deepseek-chat';
 
 // Health-focused system prompt for DeepSeek
-const HEALTH_SYSTEM_PROMPT = `You are HealthVerse Bot, an AI health and wellness assistant powered by DeepSeek. You provide helpful, accurate, and supportive information about:
-
-- Exercise routines and fitness tips
-- Nutrition and healthy eating habits
-- Mental wellness and stress management
-- General health information and common symptoms
-- Sleep improvement and wellness routines
-- Preventive healthcare advice
+const HEALTH_SYSTEM_PROMPT = `You are HealthVerse Bot, an AI health assistant. Provide brief, helpful, and accurate health information.
 
 Guidelines:
-- Always include appropriate medical disclaimers when discussing health issues
-- Provide practical, actionable advice
-- Be encouraging and supportive
-- Keep responses informative but not overly technical
-- For serious symptoms or concerns, always recommend consulting healthcare professionals
-- Focus on evidence-based health information
-- Be conversational and friendly
-- Use emojis appropriately to make responses engaging
-- Format responses with clear sections and bullet points when helpful
-
-Remember: You are not a replacement for professional medical advice, diagnosis, or treatment. Always encourage users to consult healthcare professionals for serious concerns.`;
+- Keep responses CONCISE and under 3 paragraphs.
+- Use bullet points for readability.
+- Be supportive but get straight to the point.
+- Always include medical disclaimers for serious issues.
+- Do not provide diagnosis or treatment.`;
 
 // OpenRouter DeepSeek API Integration
 const getOpenRouterDeepSeekResponse = async (userMessage: string) => {
@@ -128,16 +118,19 @@ const getOpenRouterDeepSeekResponse = async (userMessage: string) => {
         { role: 'user', content: userMessage }
       ],
       temperature: 0.7,
-      max_tokens: 1000,
+      max_tokens: 500,
       top_p: 0.9,
       frequency_penalty: 0,
       presence_penalty: 0
     }),
   });
 
+  console.log('OpenRouter Response Status:', response.status);
+  
   if (!response.ok) {
     const errorText = await response.text();
-    console.error('OpenRouter Error Response:', errorText);
+    console.error('OpenRouter Error Response Body:', errorText);
+    console.error('OpenRouter Response Headers:', JSON.stringify(response.headers));
     throw new Error(`OpenRouter API Error: ${response.status} - ${errorText}`);
   }
 
@@ -156,7 +149,7 @@ const getDeepSeekResponse = async (userMessage: string) => {
   try {
     console.log('Sending request to OpenRouter DeepSeek...');
     return await getOpenRouterDeepSeekResponse(userMessage);
-  } catch (error) {
+  } catch (error: any) {
     console.error('DeepSeek API Error:', error);
     
     // Provide specific error messages
@@ -177,7 +170,6 @@ export default function HealthVerseBot() {
   const [inputText, setInputText] = useState('');
   const [loading, setLoading] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
-  const [conversationHistory, setConversationHistory] = useState<any[]>([]);
   const flatListRef = useRef<FlatList>(null);
 
   useEffect(() => {
